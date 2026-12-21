@@ -143,6 +143,25 @@ this side-effect-free module cannot purge a store it neither opens nor owns.
 Header validity does not extend capability or lease expiry. A successful check
 does not authorize any claim mutation, publication, deployment or service.
 
+## Doc 69 Invariant Coverage (narrow claim header)
+
+This module covers the common-header slice of the v2 standard, not every clause.
+
+| Doc 69 / doc 68 invariant | Coverage |
+| --- | --- |
+| IC-7 Tier U no defaults | `test_every_declared_field_is_required_without_defaults` |
+| IC-8 Tier C declared, not omitted | `test_every_declared_field_is_required_without_defaults`, `test_strict_types_time_and_claim_profile` |
+| IC-9 double-sided card / lineage | `test_lineage_requires_different_faces_and_explicit_panels` |
+| IC-10 no inherited authority; credit stays with author | `test_ic10_unknown_author_stays_unknown_and_preserves_both_faces`, `test_ic10_author_credit_and_identity_never_transfer_to_actor`, `test_ic10_verified_actor_identity_is_metadata_not_authority` |
+| IC-23 tamper evidence | `test_tamper_detection_covers_every_header_panel` |
+
+The IC-10 tests are contract/characterization tests for the header profile: the
+validator has no defaulting, credit-transfer, or authority-grant path to invert.
+They were sensitivity-checked by temporarily introducing each bad behavior
+(unknown->active, author->actor id replacement, principal bypass when
+`identity_verified`, and temporary credit/authority attributes), observing
+failures, then restoring the implementation.
+
 ## Profile Decisions Requiring Integration Review
 
 Doc 69 does not fix a concrete header wire version, canonical byte encoding,
