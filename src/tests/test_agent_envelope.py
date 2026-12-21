@@ -175,6 +175,65 @@ def test_null_projections_and_verified_identity_do_not_grant_authority(api: Modu
     assert "principal" not in result and "capability_proof" not in result
 
 
+def test_ic10_unknown_author_stays_unknown_and_preserves_both_faces(api: ModuleType) -> None:
+    """IC-10: unknown availability is not defaulted and author/actor facts stay independent."""
+    value = header(api)
+    value["author"]["availability"] = "unknown"
+    value["actor"]["identity_verified"] = True
+    result = api.validate_claim_header(signed(value), task_id="task-1", principal_id="principal-1")
+    assert result["author"]["availability"] == "unknown"
+    assert result["author"]["agent_id"] == result["actor"]["agent_id"] == "author-1"
+    assert result["actor"]["identity_verified"] is True
+    assert result["lineage"] is None
+
+
+def test_ic10_author_credit_and_identity_never_transfer_to_actor(api: ModuleType) -> None:
+    """IC-10: a divergent actor keeps its own identity; author credit and unknown status stay behind."""
+    value = header(api)
+    value["author"] = {"agent_id": "author-original", "model": "model-original",
+                       "availability": "unknown"}
+    value["actor"] = {"agent_id": "actor-receiver", "instance_id": "instance-1",
+                      "identity_verified": True, "principal_id": "principal-1"}
+    value["lineage"] = {"on_behalf_of": "author-original", "prior_agent": "author-original",
+                       "prior_agent_status": "unknown", "takeover": True,
+                       "superseded_ref": "card-old"}
+    value["takeover"] = True
+    value["superseded_ref"] = "card-old"
+    signed_value = signed(value)
+    result = api.validate_claim_header(signed_value, task_id="task-1", principal_id="principal-1")
+
+    assert result["author"]["agent_id"] == "author-original"
+    assert result["author"]["model"] == "model-original"
+    assert result["author"]["availability"] == "unknown"
+    assert result["actor"]["agent_id"] == "actor-receiver"
+    assert result["actor"]["identity_verified"] is True
+    assert result["lineage"]["on_behalf_of"] == "author-original"
+    assert set(result) == set(signed_value)
+    assert "authorized" not in result and "capability_proof" not in result
+    assert not hasattr(result, "author_credit")
+    assert not hasattr(result, "grants_authority")
+
+
+def test_ic10_verified_actor_identity_is_metadata_not_authority(api: ModuleType) -> None:
+    """IC-10: identity_verified cannot substitute for native projections or extend validity."""
+    value = header(api)
+    value["author"]["availability"] = "unknown"
+    value["actor"]["identity_verified"] = True
+    value["actor"]["principal_id"] = "other-principal"
+    with pytest.raises(api.HeaderValidationError, match="header.projection_mismatch"):
+        api.validate_claim_header(signed(value), task_id="task-1", principal_id="principal-1")
+
+    value["actor"]["principal_id"] = "principal-1"
+    result = api.validate_claim_header(signed(value), task_id="task-1", principal_id="principal-1")
+    assert result["author"]["availability"] == "unknown"
+    assert result["actor"]["identity_verified"] is True
+    with pytest.raises(api.HeaderValidationError, match="header.validity"):
+        result.require_usable(datetime(2026, 11, 7, 1, 0, tzinfo=UTC))
+    assert not hasattr(result, "authorized")
+    assert not hasattr(result, "authorize")
+    assert not hasattr(result, "grants_authority")
+
+
 def test_lineage_requires_different_faces_and_explicit_panels(api: ModuleType) -> None:
     """Authorship divergence requires a complete, author-bound custody record."""
     value = header(api)
