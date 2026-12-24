@@ -9,7 +9,7 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from copy import deepcopy
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from types import ModuleType
 
@@ -652,3 +652,12 @@ def test_converted_instant_cannot_run_caller_arithmetic(api: ModuleType, returns
         assert refusal(api, lambda: result.require_usable(at)) == "header.timestamp"
     else:
         result.require_usable(at)
+
+
+def test_non_utc_conversion_cannot_make_an_expired_header_usable(api: ModuleType) -> None:
+    """A subclass whose ``astimezone(UTC)`` returns another offset is refused, not relabelled."""
+    converted = datetime(2026, 11, 7, 0, 30, tzinfo=timezone(timedelta(hours=-5)))
+    at = type("Instant", (datetime,), {"astimezone": lambda self, zone: converted})(
+        2026, 11, 7, 5, 30, tzinfo=UTC)
+    result = api.validate_claim_header(header(api), task_id="task-1", principal_id="principal-1")
+    assert refusal(api, lambda: result.require_usable(at)) == "header.timestamp"

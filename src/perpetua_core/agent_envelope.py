@@ -179,6 +179,8 @@ def _aware(value: object) -> datetime:
         if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
             _fail("timestamp")
         utc = value.astimezone(UTC)
+        if utc.utcoffset() != UTC.utcoffset(None):
+            _fail("timestamp")
         # Copy into an exact datetime so later comparisons never run caller code.
         return datetime(utc.year, utc.month, utc.day, utc.hour, utc.minute, utc.second,
                         utc.microsecond, tzinfo=UTC)
