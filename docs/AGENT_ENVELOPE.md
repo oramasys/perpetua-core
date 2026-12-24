@@ -41,7 +41,8 @@ receiving this Python object is not a trust boundary or a credential.
 
 All public refusals are `HeaderValidationError(ValueError)` with a stable
 `header.*` code in `.code` and the exception message. Input values and unknown
-field names are not included in diagnostics. Applications should log the code,
+field names are not included in diagnostics. An exception raised by a caller's own
+mapping, including a `HeaderValidationError`, is reported as `header.invalid`. Applications should log the code,
 not the original input, exception locals or arbitrary caller objects.
 
 ## Exact Version-1 Profile
@@ -80,6 +81,12 @@ refusal of domain/IPv4-like labels and common credential prefixes. Model names
 are opaque labels, not free-form provider metadata. Paths, URLs, emails,
 whitespace, ports, IPv6 and arbitrary nested payloads have no accepted slot.
 This conservative profile may refuse otherwise legitimate dotted labels.
+
+These rules are deliberately stricter than the native claim ID rules in the
+Oramasys controller, which accept any label matching the pattern above. Native
+IDs such as `job.alpha`, `token-rotation` or `sk-test` are valid without a header
+and refuse with `header.opaque_value` once a header is attached. Claim owners that
+may attach headers should issue IDs that satisfy both. Neither side accepts `:`.
 
 Timestamps are RFC3339 strings with uppercase `T`, seconds, optional 1-6 digit
 fraction and explicit `Z` or numeric offset. Naive time, leap seconds, invalid
