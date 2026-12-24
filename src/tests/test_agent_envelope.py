@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import itertools
 import json
 import subprocess
 import sys
@@ -437,6 +438,53 @@ def test_caller_raised_header_error_cannot_choose_the_diagnostic(
             call()
         assert caught.value.code == "header.invalid"
         assert str(caught.value) == "header.invalid"
+
+
+def test_altered_module_refusal_cannot_carry_caller_text(api: ModuleType) -> None:
+    """A hook that rewrites a genuine refusal, of its exact type, still cannot choose the text."""
+    with pytest.raises(api.HeaderValidationError) as genuine:
+        api.compute_header_digest({"field": "x" * 257})
+    altered = genuine.value
+    altered.code, altered.args = "private-mapping-sentinel", ("private-mapping-sentinel",)
+    for hook in ("len", "items", "iteration"):
+        with pytest.raises(api.HeaderValidationError) as caught:
+            api.compute_header_digest(CallerRefusalMapping(hook, altered))
+        assert (caught.value.code, str(caught.value)) == ("header.invalid", "header.invalid")
+
+
+class HostileClass:
+    """Object whose type probe raises caller text before any mapping method is called."""
+
+    def __init__(self, error: Exception) -> None:
+        """Keep the exception raised by the type probe."""
+        self._error = error
+
+    @property
+    def __class__(self) -> type:  # type: ignore[override]
+        """Raise when ``isinstance`` asks for the class."""
+        raise self._error
+
+
+def test_type_probe_cannot_choose_the_diagnostic(api: ModuleType) -> None:
+    """Even ``isinstance`` runs caller code, at the root and nested."""
+    hostile = HostileClass(api.HeaderValidationError("private-mapping-sentinel"))
+    for supplied in (hostile, {"author": hostile}):
+        with pytest.raises(api.HeaderValidationError) as caught:
+            api.compute_header_digest(supplied)
+        assert (caught.value.code, str(caught.value)) == ("header.invalid", "header.invalid")
+
+
+def test_mapping_that_understates_its_length_is_still_bounded(api: ModuleType) -> None:
+    """An endless items hook is cut off at the key limit instead of being consumed."""
+    class Endless(dict[str, object]):
+        """Claim to be empty while yielding forever."""
+
+        def items(self) -> object:
+            """Yield distinct keys without end."""
+            return ((f"key-{number}", None) for number in itertools.count())
+
+    with pytest.raises(api.HeaderValidationError, match="header.bounds"):
+        api.compute_header_digest(Endless())
 
 
 def test_module_refusal_codes_survive_error_cleanup(api: ModuleType) -> None:

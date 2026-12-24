@@ -14,11 +14,13 @@ import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from itertools import islice
 from types import MappingProxyType
 from typing import NoReturn, cast
 
 MAX_HEADER_BYTES = 65_536
 MAX_LIST_ITEMS = 256
+MAX_MAPPING_KEYS = 64
 DEFAULT_RETENTION_DAYS = 90
 
 _ROOT_FIELDS = frozenset({
@@ -60,13 +62,30 @@ class HeaderValidationError(ValueError):
         self.code = code
 
 
-class _ModuleRefusal(HeaderValidationError):
-    """Marks a refusal raised here, so one raised by a caller's hook cannot pass as ours."""
-
-
 def _fail(code: str) -> NoReturn:
     """Refuse without attaching arbitrary input to the diagnostic."""
-    raise _ModuleRefusal(f"header.{code}") from None
+    raise HeaderValidationError(f"header.{code}") from None
+
+
+def _mapping_items(value: object) -> list[tuple[object, object]] | None:
+    """Read a caller's mapping once, bounded; None if it is not a mapping.
+
+    Every caller-owned hook a header can trigger runs inside this try. Whatever it raises,
+    even this module's own exception type, becomes ``header.invalid``, so any refusal seen
+    outside was generated here.
+    """
+    try:
+        if not isinstance(value, Mapping):
+            return None
+        oversized = len(value) > MAX_MAPPING_KEYS
+        items = [] if oversized else [
+            (key, item) for key, item in islice(iter(value.items()), MAX_MAPPING_KEYS + 1)
+        ]
+    except Exception:
+        _fail("invalid")
+    if oversized or len(items) > MAX_MAPPING_KEYS:
+        _fail("bounds")
+    return items
 
 
 def _json_copy(value: object, *, depth: int, budget: list[int]) -> object:
@@ -82,11 +101,9 @@ def _json_copy(value: object, *, depth: int, budget: list[int]) -> object:
         if len(value) > 256:
             _fail("bounds")
         return value
-    if isinstance(value, Mapping):
-        if len(value) > 64:
-            _fail("bounds")
+    if type(value) is not list and (items := _mapping_items(value)) is not None:
         result: dict[str, object] = {}
-        for key, item in value.items():
+        for key, item in items:
             if type(key) is not str or len(key) > 128:
                 _fail("invalid")
             result[key] = _json_copy(item, depth=depth + 1, budget=budget)
@@ -109,14 +126,14 @@ def _canonical(value: object) -> str:
 def _detached_mapping(value: object) -> dict[str, object]:
     """Reject malformed custom mappings and suppress their arbitrary exception messages."""
     try:
-        if not isinstance(value, Mapping):
+        result = _json_copy(value, depth=0, budget=[4096])
+        if not isinstance(result, dict):
             _fail("invalid")
-        result = cast(dict[str, object], _json_copy(value, depth=0, budget=[4096]))
         _canonical(result)
         return result
-    except _ModuleRefusal:
+    except HeaderValidationError:
         raise
-    except Exception:  # A hostile Mapping must not control public diagnostics, even with our type.
+    except Exception:  # A hostile Mapping must not control public diagnostics.
         _fail("invalid")
 
 
