@@ -1,4 +1,6 @@
-import pytest, asyncio
+import asyncio
+
+import pytest
 from perpetua_core.state import PerpetuaState
 from perpetua_core.graph.plugins.parallel import parallel_dispatch
 

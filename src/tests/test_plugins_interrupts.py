@@ -1,5 +1,4 @@
 """TDD: HITL interrupt plugin."""
-import pytest
 from perpetua_core.state import PerpetuaState
 from perpetua_core.graph.engine import MiniGraph, START, END
 from perpetua_core.graph.plugins.interrupts import Interrupt

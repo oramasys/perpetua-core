@@ -1,5 +1,4 @@
 """TDD: MiniGraph kernel in isolation — no plugins loaded."""
-import pytest
 from perpetua_core.state import PerpetuaState
 from perpetua_core.graph.engine import MiniGraph, START, END
 

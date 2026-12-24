@@ -3,7 +3,7 @@ from __future__ import annotations
 import aiosqlite
 import json
 import time
-from typing import Literal, AsyncIterator
+from typing import Literal
 
 EventType = Literal["load", "route", "affinity_check", "dispatch", "error"]
 

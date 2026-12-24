@@ -1,6 +1,6 @@
 """TDD: PerpetuaState — write failing tests first."""
 import pytest
-from perpetua_core.state import PerpetuaState, HardwareTier, TaskType
+from perpetua_core.state import PerpetuaState
 
 
 def test_default_state_fields():
