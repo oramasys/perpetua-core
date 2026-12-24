@@ -60,9 +60,13 @@ class HeaderValidationError(ValueError):
         self.code = code
 
 
+class _ModuleRefusal(HeaderValidationError):
+    """Marks a refusal raised here, so one raised by a caller's hook cannot pass as ours."""
+
+
 def _fail(code: str) -> NoReturn:
     """Refuse without attaching arbitrary input to the diagnostic."""
-    raise HeaderValidationError(f"header.{code}") from None
+    raise _ModuleRefusal(f"header.{code}") from None
 
 
 def _json_copy(value: object, *, depth: int, budget: list[int]) -> object:
@@ -110,9 +114,9 @@ def _detached_mapping(value: object) -> dict[str, object]:
         result = cast(dict[str, object], _json_copy(value, depth=0, budget=[4096]))
         _canonical(result)
         return result
-    except HeaderValidationError:
+    except _ModuleRefusal:
         raise
-    except Exception:  # A hostile Mapping must not control public diagnostics.
+    except Exception:  # A hostile Mapping must not control public diagnostics, even with our type.
         _fail("invalid")
 
 
@@ -223,7 +227,7 @@ class ValidatedClaimHeader(Mapping[str, object]):
         created, expires = _timestamp(self["created_at"]), _timestamp(self["expires_at"])
         if now < created or now >= expires:
             _fail("validity")
-        if (now - created).total_seconds() >= retention_days * 86_400:
+        if (now - created).days >= retention_days:
             _fail("retention_expired")
         if for_export and self["privacy_tier"] != "redacted":
             _fail("export_forbidden")

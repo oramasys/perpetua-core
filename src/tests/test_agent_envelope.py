@@ -394,3 +394,84 @@ def test_clock_errors_use_safe_codes(api: ModuleType) -> None:
     with pytest.raises(api.HeaderValidationError) as caught:
         result.require_usable(at)
     assert str(caught.value) == "header.timestamp"
+
+
+class CallerRefusalMapping(dict[str, object]):
+    """Mapping whose chosen hook raises the module's own public exception with caller text."""
+
+    def __init__(self, hook: str, error: Exception) -> None:
+        """Hold one field so every hook is reached, and the exception that hook raises."""
+        super().__init__(field="value")
+        self._hook, self._error = hook, error
+
+    def __len__(self) -> int:
+        """Raise when the length hook is the chosen one."""
+        if self._hook == "len":
+            raise self._error
+        return super().__len__()
+
+    def items(self) -> object:
+        """Raise before iteration, or part-way through it, when chosen."""
+        if self._hook == "items":
+            raise self._error
+        return self._partial()
+
+    def _partial(self) -> Iterator[tuple[str, object]]:
+        """Yield one valid item, then raise."""
+        yield "field", "value"
+        raise self._error
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("hook", ["len", "items", "iteration"])
+@pytest.mark.parametrize("text", ["private-mapping-sentinel", "header.private-sentinel"])
+def test_caller_raised_header_error_cannot_choose_the_diagnostic(
+    api: ModuleType, hook: str, text: str, nested: bool,
+) -> None:
+    """A caller hook raising the public exception type gets the generic code, not its own text."""
+    hostile: object = CallerRefusalMapping(hook, api.HeaderValidationError(text))
+    supplied = {"author": hostile} if nested else hostile
+    for call in (lambda: api.compute_header_digest(supplied),
+                 lambda: api.validate_claim_header(supplied, task_id="task-1", principal_id="principal-1")):
+        with pytest.raises(api.HeaderValidationError) as caught:
+            call()
+        assert caught.value.code == "header.invalid"
+        assert str(caught.value) == "header.invalid"
+
+
+def test_module_refusal_codes_survive_error_cleanup(api: ModuleType) -> None:
+    """Hiding caller text must not flatten this module's own specific codes."""
+    with pytest.raises(api.HeaderValidationError) as caught:
+        api.compute_header_digest({"field": "x" * 257})
+    assert caught.value.code == "header.bounds"
+
+
+@pytest.mark.parametrize("days", [1, 90, 200_000])
+def test_retention_limit_is_exact_to_the_microsecond(api: ModuleType, days: int) -> None:
+    """One microsecond before the limit is usable and the limit itself is not, at any length."""
+    value = header(api)
+    value["expires_at"] = "9999-01-01T00:00:00Z"
+    result = api.validate_claim_header(signed(value), task_id="task-1", principal_id="principal-1")
+    limit = datetime(2026, 11, 7, tzinfo=UTC) + timedelta(days=days)
+    result.require_usable(limit - timedelta(microseconds=1), retention_days=days)
+    with pytest.raises(api.HeaderValidationError, match="header.retention_expired"):
+        result.require_usable(limit, retention_days=days)
+
+
+@pytest.mark.parametrize(("label", "accepted"), [
+    ("task-1", True), ("db01", True), ("v1.2.3", True), ("job.alpha", False), ("release-1.2.fix", False),
+    ("token-rotation", False), ("secret-scan-7", False), ("sk-test", False), ("principal:one", False),
+])
+def test_header_ids_are_deliberately_stricter_than_native_claim_ids(
+    api: ModuleType, label: str, accepted: bool,
+) -> None:
+    """Pin the labels a claim owner must avoid if it will ever attach a header."""
+    value = header(api)
+    value["correlation"]["task_id"] = label
+    if accepted:
+        result = api.validate_claim_header(signed(value), task_id=label, principal_id="principal-1")
+        assert result["correlation"]["task_id"] == label
+        return
+    with pytest.raises(api.HeaderValidationError) as caught:
+        api.validate_claim_header(signed(value), task_id=label, principal_id="principal-1")
+    assert caught.value.code == "header.opaque_value"
