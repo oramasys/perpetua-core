@@ -93,7 +93,7 @@ def _json_copy(value: object, *, depth: int, budget: list[int]) -> object:
     budget[0] -= 1
     if depth > 8 or budget[0] < 0:
         _fail("bounds")
-    if value is None or type(value) in (bool, int):
+    if value is None or type(value) is bool or type(value) is int:
         if type(value) is int and value.bit_length() > 64:
             _fail("bounds")
         return value
@@ -105,6 +105,8 @@ def _json_copy(value: object, *, depth: int, budget: list[int]) -> object:
         result: dict[str, object] = {}
         for key, item in items:
             if type(key) is not str or len(key) > 128:
+                _fail("invalid")
+            if key in result:
                 _fail("invalid")
             result[key] = _json_copy(item, depth=depth + 1, budget=budget)
         return result
@@ -125,6 +127,9 @@ def _canonical(value: object) -> str:
 
 def _detached_mapping(value: object) -> dict[str, object]:
     """Reject malformed custom mappings and suppress their arbitrary exception messages."""
+    # Exact scalar and list roots are malformed, not oversized, whatever their size.
+    if value is None or any(type(value) is kind for kind in (bool, int, str, list)):
+        _fail("invalid")
     try:
         result = _json_copy(value, depth=0, budget=[4096])
         if not isinstance(result, dict):
@@ -173,7 +178,10 @@ def _aware(value: object) -> datetime:
     try:
         if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
             _fail("timestamp")
-        return value.astimezone(UTC)
+        utc = value.astimezone(UTC)
+        # Copy into an exact datetime so later comparisons never run caller code.
+        return datetime(utc.year, utc.month, utc.day, utc.hour, utc.minute, utc.second,
+                        utc.microsecond, tzinfo=UTC)
     except Exception:  # A broken tzinfo must not control public diagnostics.
         _fail("timestamp")
 

@@ -523,3 +523,132 @@ def test_header_ids_are_deliberately_stricter_than_native_claim_ids(
     with pytest.raises(api.HeaderValidationError) as caught:
         api.validate_claim_header(signed(value), task_id=label, principal_id="principal-1")
     assert caught.value.code == "header.opaque_value"
+
+
+def refusal(api: ModuleType, call: object) -> str:
+    """Run a call that must refuse and return its code, which must also be its whole message."""
+    with pytest.raises(api.HeaderValidationError) as caught:
+        call()
+    assert str(caught.value) == caught.value.code
+    return caught.value.code
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_metaclass_equality_cannot_choose_the_diagnostic(api: ModuleType, nested: bool) -> None:
+    """Classifying a caller object's type never runs the type's own comparison."""
+    class HostileMeta(type):
+        """Metaclass whose equality raises the public exception with caller text."""
+
+        def __eq__(cls, other: object) -> bool:
+            """Raise when the type is compared by equality."""
+            raise api.HeaderValidationError("private-metaclass-sentinel")
+
+        __hash__ = type.__hash__
+
+    class HostileDict(dict[str, object], metaclass=HostileMeta):
+        """Otherwise ordinary dict built by the hostile metaclass."""
+
+    supplied = {"author": HostileDict(x="y")} if nested else HostileDict(header(api))
+    calls = (lambda: api.compute_header_digest(supplied),
+             lambda: api.validate_claim_header(supplied, task_id="task-1", principal_id="principal-1"))
+    for call in calls:
+        try:
+            call()
+        except api.HeaderValidationError as error:
+            # The Mapping check may also compare types; that happens inside the guard.
+            assert str(error) == error.code and error.code in ("header.fields", "header.invalid")
+
+
+class RepeatingMapping(dict[str, object]):
+    """Mapping whose items hook yields its first key a second time."""
+
+    def items(self) -> object:
+        """Yield every item, then the first key again with another value."""
+        pairs = list(super().items())
+        return [*pairs, (pairs[0][0], "other")]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_repeated_mapping_key_refuses(api: ModuleType, nested: bool) -> None:
+    """A key yielded twice is refused instead of silently keeping one value."""
+    value = header(api)
+    if nested:
+        value["author"] = RepeatingMapping(value["author"])
+    supplied = value if nested else RepeatingMapping(value)
+    for call in (lambda: api.compute_header_digest(supplied),
+                 lambda: api.validate_claim_header(supplied, task_id="task-1", principal_id="principal-1")):
+        assert refusal(api, call) == "header.invalid"
+
+
+@pytest.mark.parametrize("root", [None, True, 1, 2**100, 1.5, "", "s" * 300, [], [None] * 300,
+                                  [{"x": "s" * 300}], object()])
+def test_non_mapping_root_is_always_invalid(api: ModuleType, root: object) -> None:
+    """A root that is not a mapping is malformed, whatever its size."""
+    for call in (lambda: api.compute_header_digest(root),
+                 lambda: api.validate_claim_header(root, task_id="task-1", principal_id="principal-1")):
+        assert refusal(api, call) == "header.invalid"
+
+
+@pytest.mark.parametrize("name", ["task_id", "principal_id"])
+def test_hostile_native_ids_cannot_choose_the_diagnostic(api: ModuleType, name: str) -> None:
+    """A str subclass or posing object as a native ID is refused without running its hooks."""
+    def boom(*args: object) -> object:
+        """Raise the public exception with caller text."""
+        raise api.HeaderValidationError("private-id-sentinel")
+
+    hooks = {hook: boom for hook in ("__eq__", "__ne__", "__len__", "__str__")}
+    text = type("HostileText", (str,), {**hooks, "__hash__": str.__hash__})("task-1")
+    posing = type("PosingText", (), {**hooks, "__class__": property(boom)})()
+    for bad in (text, posing):
+        ids = {"task_id": "task-1", "principal_id": "principal-1", name: bad}
+        assert refusal(api, lambda: api.validate_claim_header(header(api), **ids)) == "header.opaque_value"
+
+
+@pytest.mark.parametrize("name", ["retention_days", "for_export"])
+def test_hostile_usage_options_cannot_choose_the_diagnostic(api: ModuleType, name: str) -> None:
+    """Options are checked by exact type before any of their hooks could run."""
+    def boom(*args: object) -> object:
+        """Raise the public exception with caller text."""
+        raise api.HeaderValidationError("private-option-sentinel")
+
+    bad = type("HostileInt", (int,), {"__lt__": boom, "__le__": boom, "__bool__": boom})(1)
+    result = api.validate_claim_header(header(api), task_id="task-1", principal_id="principal-1")
+    at = datetime(2026, 11, 7, tzinfo=UTC)
+    assert refusal(api, lambda: result.require_usable(at, **{name: bad})) == "header.configuration"
+
+
+@pytest.mark.parametrize("hook", ["class", "tzinfo", "utcoffset", "astimezone", "zone"])
+def test_hostile_clock_hooks_cannot_choose_the_diagnostic(api: ModuleType, hook: str) -> None:
+    """Every hook on the supplied instant is reported as the timestamp code."""
+    def boom(*args: object) -> object:
+        """Raise the public exception with caller text."""
+        raise api.HeaderValidationError("private-clock-sentinel")
+
+    members = {"class": {"__class__": property(boom)}, "tzinfo": {"tzinfo": property(boom)},
+               "utcoffset": {"utcoffset": boom}, "astimezone": {"astimezone": boom}, "zone": {}}
+    zone = type("HostileZone", (tzinfo,), {"utcoffset": boom})() if hook == "zone" else UTC
+    base = object if hook == "class" else datetime
+    kind = type("HostileInstant", (base,), members[hook])
+    at = kind() if hook == "class" else kind(2026, 11, 7, tzinfo=zone)
+    result = api.validate_claim_header(header(api), task_id="task-1", principal_id="principal-1")
+    assert refusal(api, lambda: result.require_usable(at)) == "header.timestamp"
+
+
+@pytest.mark.parametrize("returns", ["plain", "subclass"])
+def test_converted_instant_cannot_run_caller_arithmetic(api: ModuleType, returns: str) -> None:
+    """Whatever ``astimezone`` returns, comparisons use this module's own datetime."""
+    def boom(*args: object) -> object:
+        """Raise the public exception with caller text."""
+        raise api.HeaderValidationError("private-arithmetic-sentinel")
+
+    hooks = {name: boom for name in ("__lt__", "__le__", "__gt__", "__ge__", "__sub__", "__rsub__")}
+    if returns == "plain":
+        converted: object = type("HostileResult", (), hooks)()
+    else:
+        converted = type("HostileUtc", (datetime,), hooks)(2026, 11, 7, tzinfo=UTC)
+    at = type("Instant", (datetime,), {"astimezone": lambda self, zone: converted})(2026, 11, 7, tzinfo=UTC)
+    result = api.validate_claim_header(header(api), task_id="task-1", principal_id="principal-1")
+    if returns == "plain":
+        assert refusal(api, lambda: result.require_usable(at)) == "header.timestamp"
+    else:
+        result.require_usable(at)

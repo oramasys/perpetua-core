@@ -42,7 +42,8 @@ receiving this Python object is not a trust boundary or a credential.
 All public refusals are `HeaderValidationError(ValueError)` with a stable
 `header.*` code in `.code` and the exception message. Input values and unknown
 field names are not included in diagnostics. An exception raised by a caller's own
-mapping, including a `HeaderValidationError`, is reported as `header.invalid`. Applications should log the code,
+mapping, including a `HeaderValidationError`, is reported as `header.invalid`. So are a root that is not a
+mapping and a mapping that yields the same key twice. Applications should log the code,
 not the original input, exception locals or arbitrary caller objects.
 
 ## Exact Version-1 Profile
@@ -140,8 +141,10 @@ validated.require_usable(
 
 Persistence, recall and export owners must call this at each boundary using a
 trusted timezone-aware clock. It rejects time before creation, time at/after
-expiry, and age at/after the configured retention limit. `retention_days` is a
-strict positive integer; callers pass their explicit configuration override.
+expiry, and age at/after the configured retention limit. An instant whose own
+hooks raise, or whose UTC conversion has no datetime fields, refuses with
+`header.timestamp`. `retention_days` is a strict positive integer; callers pass
+their explicit configuration override.
 With `for_export=True`, `internal_only` always refuses. `to_mapping()` and
 `canonical_json` remain available for **local** serialization and do not perform
 export checks themselves. Storage owners must enforce deletion/retention clocks;
