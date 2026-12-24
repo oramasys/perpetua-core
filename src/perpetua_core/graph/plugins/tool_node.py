@@ -38,10 +38,10 @@ class ToolNode:
         )
         try:
             stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=self.timeout)
-        except asyncio.TimeoutError:
+        except asyncio.TimeoutError as exc:
             proc.kill()
             await proc.communicate()
-            raise ToolNodeError(-1, "timeout")
+            raise ToolNodeError(-1, "timeout") from exc
 
         if proc.returncode != 0:
             raise ToolNodeError(proc.returncode, stderr_b.decode("utf-8", errors="replace"))
