@@ -1,7 +1,6 @@
 """Final MiniGraph reconciliation regression tests."""
 from __future__ import annotations
 
-import asyncio
 import sys
 
 import pytest

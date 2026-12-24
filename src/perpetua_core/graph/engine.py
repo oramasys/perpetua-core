@@ -1109,7 +1109,7 @@ def _interrupted_state(
             "metadata": {
                 **state.metadata,
                 "interrupt_node": node,
-                "interrupt_prompt": getattr(exc, "prompt"),
+                "interrupt_prompt": exc.prompt,
                 "interrupt_payload": getattr(exc, "payload", None),
             },
         }

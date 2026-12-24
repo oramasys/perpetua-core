@@ -1,6 +1,6 @@
 from __future__ import annotations
 from typing import Literal
-from .backend import Backend, BackendKind, BackendHealth
+from .backend import Backend, BackendKind
 from .registry import BackendRegistry
 from .errors import NoBackendAvailableError
 
